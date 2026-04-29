@@ -1,0 +1,107 @@
+# =============================================================================
+# connect - local dev stack
+# =============================================================================
+# One command to bring everything up with hot reload:
+#
+#   make run          # docker compose up --build --watch
+#   make run-detached # docker compose up -d --build
+#   make stop         # docker compose down
+#
+# Hot reload:
+#   * Backend - uvicorn --reload + `develop.watch` syncs src/ into the container.
+#   * Frontend - Vite HMR + volume mount on src/.
+#
+# Both services are independent. If you only generated one of them, the other
+# block is omitted by the template and `docker compose up` just runs what's
+# there.
+# =============================================================================
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      # ADC is mounted so `uv sync` can hit the private index during build.
+      secrets:
+        - gcp_adc
+    image: connect-backend:local
+    container_name: connect-backend
+    env_file:
+      - ./backend/.env
+    environment:
+      # Override a few knobs for container-local runs.
+      HOST: 0.0.0.0
+      PORT: "8080"
+      ENVIRONMENT: local
+      # Mount host ADC so Firestore + other GCP clients auth at runtime.
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/gcp_adc
+    ports:
+      - "8090:8080"
+    # uvicorn --reload watches the mounted src/ for changes.
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--reload", "--reload-dir", "/app/src", "--reload-dir", "/app"]
+    volumes:
+      - ./backend/src:/app/src
+      - ./backend/main.py:/app/main.py
+      - ./backend/.env:/app/.env
+      - ${HOME}/.config/gcloud/application_default_credentials.json:/run/secrets/gcp_adc:ro
+    develop:
+      watch:
+        - action: sync
+          path: ./backend/src
+          target: /app/src
+        - action: sync
+          path: ./backend/main.py
+          target: /app/main.py
+        - action: rebuild
+          path: ./backend/pyproject.toml
+        - action: rebuild
+          path: ./backend/uv.lock
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://localhost:8080/healthz').status==200 else sys.exit(1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+  frontend:
+    image: node:20-alpine
+    container_name: connect-frontend
+    working_dir: /app
+    env_file:
+      - ./frontend/.env
+    environment:
+      # Vite needs this to bind to the container's external interface.
+      HOST: 0.0.0.0
+      CHOKIDAR_USEPOLLING: "true"
+    ports:
+      # vite.config.ts pins server.port to 5173 and CLI flags
+      # don't override config for `port`, so host and container must agree.
+      - "5173:5173"
+    # Enable corepack so the pinned pnpm version in package.json is used — npm
+    # against a pnpm-locked project fails cryptically (especially with --silent).
+    command: sh -c "corepack enable && pnpm install && pnpm dev"
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    develop:
+      watch:
+        - action: sync
+          path: ./frontend/src
+          target: /app/src
+        - action: sync
+          path: ./frontend/index.html
+          target: /app/index.html
+        - action: sync+restart
+          path: ./frontend/package.json
+          target: /app/package.json
+    depends_on:
+      backend:
+        condition: service_healthy
+
+secrets:
+  # Mounts your host's gcloud ADC into the build context so uv can auth to
+  # the private PyPI index. Safe: only read during build, never baked in.
+  gcp_adc:
+    file: ${HOME}/.config/gcloud/application_default_credentials.json
+
+volumes:
+  frontend_node_modules:

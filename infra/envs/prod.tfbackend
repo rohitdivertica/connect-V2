@@ -1,0 +1,2 @@
+bucket = "tfstate-infra-487621"
+prefix = "connect/prod"

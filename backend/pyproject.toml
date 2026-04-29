@@ -1,0 +1,136 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "connect"
+version = "0.1.0"
+description = "A VerifyYou service"
+requires-python = ">=3.12"
+authors = [
+    { name = "VerifyYou Engineering", email = "engineering@verifyyou.io" },
+]
+dependencies = [
+    "fastapi>=0.135.0",
+    "uvicorn[standard]>=0.44.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.6.0",
+    "python-dotenv>=1.0.0",
+    "vy-common[fastapi,otel]>=0.5.0",
+    "python-jose[cryptography]>=3.3.0",
+    "httpx>=0.28.0",
+    "google-cloud-firestore>=2.19.0",
+    "svix>=1.20.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "pytest-cov>=6.0.0",
+    "httpx>=0.28.0",              # required by FastAPI TestClient
+    "ruff>=0.15.7",
+    "pyright>=1.1.400",
+    "pre-commit>=4.0.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/connect"]
+
+# -----------------------------------------------------------------------------
+# uv configuration
+# -----------------------------------------------------------------------------
+# Uses the `subprocess` keyring provider so that Google Artifact Registry auth
+# is picked up automatically from `gcloud auth application-default login` via
+# the `keyrings.google-artifactregistry-auth` backend.
+#
+# One-time setup (per developer machine):
+#   brew install uv
+#   uv tool install keyring --with keyrings.google-artifactregistry-auth
+#   gcloud auth application-default login
+#
+# After that, `uv sync` works with zero env vars.
+# -----------------------------------------------------------------------------
+
+[tool.uv]
+package = true
+keyring-provider = "subprocess"
+
+[tool.uv.sources]
+vy-common = { index = "verifyyou-pypi" }
+
+[[tool.uv.index]]
+name = "verifyyou-pypi"
+url = "https://us-central1-python.pkg.dev/infra-487621/verifyyou-pypi/simple/"
+explicit = true
+authenticate = "always"
+
+# -----------------------------------------------------------------------------
+# Ruff - format + lint
+# -----------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "B",    # flake8-bugbear
+    "UP",   # pyupgrade
+    "SIM",  # flake8-simplify
+    "C4",   # flake8-comprehensions
+]
+ignore = [
+    "E501",  # line too long (ruff format handles)
+    "B008",  # function call in default arg — required for FastAPI's Depends() pattern
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["connect"]
+
+# -----------------------------------------------------------------------------
+# Pyright - type checking
+# -----------------------------------------------------------------------------
+# reportMissingTypeStubs = false avoids the "no type stubs for this library"
+# annoyance for third-party packages without py.typed markers.
+# -----------------------------------------------------------------------------
+[tool.pyright]
+include = ["src", "tests"]
+extraPaths = ["src"]
+pythonVersion = "3.12"
+typeCheckingMode = "basic"
+reportMissingTypeStubs = false
+reportMissingImports = "warning"
+
+# -----------------------------------------------------------------------------
+# Pytest
+# -----------------------------------------------------------------------------
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+]
+markers = [
+    "unit: fast, isolated unit tests",
+    "integration: tests that exercise the FastAPI app end-to-end via TestClient",
+]
+
+[tool.coverage.run]
+source = ["src/connect"]
+branch = true
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+]

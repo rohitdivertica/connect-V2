@@ -1,0 +1,63 @@
+# =============================================================================
+# connect - Cloud Build: backend
+# =============================================================================
+# Pipeline:
+#   1. Build the backend Docker image (uses gcloud ADC via workerPool identity
+#      to auth to the private PyPI index).
+#   2. Push to Artifact Registry.
+#   3. `gcloud run deploy --image` the target service. Because Terraform's
+#      Cloud Run resource has `ignore_changes = [image]`, this does not drift.
+#
+# Substitutions are populated by the Terraform-managed trigger:
+#   _SERVICE_NAME, _TARGET_PROJECT, _TARGET_REGION,
+#   _AR_PROJECT, _AR_LOCATION, _AR_REPO, _ENV
+# =============================================================================
+
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    env:
+      - DOCKER_BUILDKIT=1
+    args:
+      - build
+      - --file=backend/Dockerfile
+      - --tag=${_AR_LOCATION}-docker.pkg.dev/${_AR_PROJECT}/${_AR_REPO}/connect-backend:$SHORT_SHA
+      - --tag=${_AR_LOCATION}-docker.pkg.dev/${_AR_PROJECT}/${_AR_REPO}/connect-backend:${_ENV}-latest
+      - backend
+
+  - id: push-sha
+    name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_AR_LOCATION}-docker.pkg.dev/${_AR_PROJECT}/${_AR_REPO}/connect-backend:$SHORT_SHA
+    waitFor: [build]
+
+  - id: push-latest
+    name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_AR_LOCATION}-docker.pkg.dev/${_AR_PROJECT}/${_AR_REPO}/connect-backend:${_ENV}-latest
+    waitFor: [build]
+
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE_NAME}
+      - --image=${_AR_LOCATION}-docker.pkg.dev/${_AR_PROJECT}/${_AR_REPO}/connect-backend:$SHORT_SHA
+      - --region=${_TARGET_REGION}
+      - --project=${_TARGET_PROJECT}
+      - --quiet
+    waitFor: [push-sha]
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+
+timeout: 1800s
+
+images:
+  - ${_AR_LOCATION}-docker.pkg.dev/${_AR_PROJECT}/${_AR_REPO}/connect-backend:$SHORT_SHA
+  - ${_AR_LOCATION}-docker.pkg.dev/${_AR_PROJECT}/${_AR_REPO}/connect-backend:${_ENV}-latest

@@ -1,0 +1,14 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: v0.5.1
+_src_path: git@github.com:VerifyYou/project-template.git
+dev_backend_port: 8090
+dev_frontend_port: 5173
+gcp_infra: true
+gcp_project_id_dev: n
+gcp_project_id_prod: n
+include_backend: true
+include_frontend: true
+include_infra: true
+project_name: connect
+use_firebase_auth: false
+use_shadcn: true

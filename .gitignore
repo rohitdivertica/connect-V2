@@ -1,0 +1,84 @@
+# =============================================================================
+# connect - .gitignore
+# =============================================================================
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# ---------------------------------------------------------------------------
+# Env files — always local, never checked in. The template generates a
+# sensible default .env on scaffold; each dev can tweak their own copy.
+# ---------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+
+# ---------------------------------------------------------------------------
+# Python / uv
+# ---------------------------------------------------------------------------
+backend/.venv/
+backend/__pycache__/
+backend/**/__pycache__/
+backend/**/*.pyc
+backend/**/*.pyo
+backend/.pytest_cache/
+backend/.ruff_cache/
+backend/.mypy_cache/
+backend/.pyright/
+backend/dist/
+backend/build/
+backend/*.egg-info/
+backend/htmlcov/
+backend/.coverage
+backend/.coverage.*
+backend/coverage.xml
+
+# ---------------------------------------------------------------------------
+# Node / Vite / pnpm
+# ---------------------------------------------------------------------------
+frontend/node_modules/
+frontend/.pnpm-store/
+frontend/dist/
+frontend/coverage/
+frontend/.vite/
+frontend/.vite-cache/
+frontend/.eslintcache
+frontend/.turbo/
+frontend/tsconfig.tsbuildinfo
+frontend/**/tsconfig.tsbuildinfo
+frontend/*.log
+frontend/pnpm-debug.log*
+
+# ---------------------------------------------------------------------------
+# Terraform
+# ---------------------------------------------------------------------------
+infra/**/.terraform/
+infra/*.tfstate
+infra/*.tfstate.*
+infra/*.tfplan
+infra/crash.log
+infra/crash.*.log
+infra/override.tf
+infra/override.tf.json
+# Env-specific var files that contain secrets should be gitignored; the
+# defaults we ship (envs/dev.tfvars, envs/prod.tfvars) are safe to commit.
+# .terraform.lock.hcl IS committed (it pins provider versions across the team).
+infra/envs/*.local.tfvars
+
+# ---------------------------------------------------------------------------
+# Docker
+# ---------------------------------------------------------------------------
+docker-compose.override.yaml
+
+# ---------------------------------------------------------------------------
+# Cloud Build local state
+# ---------------------------------------------------------------------------
+cloudbuild.substitutions.local.yaml

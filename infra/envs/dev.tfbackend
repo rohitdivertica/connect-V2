@@ -1,0 +1,4 @@
+# Partial backend config for `terraform init`.
+# Usage: terraform init -reconfigure -backend-config=envs/dev.tfbackend
+bucket = "tfstate-infra-487621"
+prefix = "connect/dev"
