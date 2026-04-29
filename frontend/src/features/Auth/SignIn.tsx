@@ -1,11 +1,16 @@
-import { useState } from "react";
-import { useSignIn, useClerk } from "@clerk/clerk-react";
+import { useEffect, useState } from "react";
+import { useSignIn, useClerk, useUser } from "@clerk/clerk-react";
 import { SignInView } from "./SignInView";
 import { SignInMFAView } from "./SignInMFAView";
 
 export function SignIn() {
   const { signIn, isLoaded } = useSignIn();
   const { setActive } = useClerk();
+  const { isSignedIn } = useUser();
+
+  useEffect(() => {
+    if (isSignedIn) window.location.href = "/dashboard";
+  }, [isSignedIn]);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [mfaCode, setMfaCode] = useState("");
@@ -28,7 +33,11 @@ export function SignIn() {
         setError(`Sign-in incomplete (status: ${result.status}). Please try again.`);
       }
     } catch (err: unknown) {
-      const clerkErr = err as { errors?: { message: string }[] };
+      const clerkErr = err as { errors?: { message: string; code?: string }[] };
+      if (clerkErr?.errors?.[0]?.code === "session_exists") {
+        window.location.href = "/dashboard";
+        return;
+      }
       const msg =
         clerkErr?.errors?.[0]?.message ??
         (err instanceof Error ? err.message : "Invalid email or password.");
