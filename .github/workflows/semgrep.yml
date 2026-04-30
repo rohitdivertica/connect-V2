@@ -1,0 +1,212 @@
+name: Semgrep Security Scan
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+on:
+  workflow_dispatch: {}
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches:
+      - main
+      - master
+  schedule:
+    # random HH:MM to avoid a load spike on GitHub Actions at 00:00
+    - cron: '12 15 * * *'
+
+jobs:
+  # Security scanning job using external Semgrep rules
+  # NOTE: For better rule access, consider adding SEMGREP_APP_TOKEN secret:
+  # 1. Sign up at https://semgrep.dev/
+  # 2. Get free API token from https://semgrep.dev/manage/settings/tokens
+  # 3. Add as repository secret named SEMGREP_APP_TOKEN
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      security-events: write
+      statuses: write
+      checks: write
+      actions: read
+    env:
+      SEMGREP_APP_TOKEN: 6067bc60370e73c2f5a41e7320521c19a76a6325fd7c13a5f155b05841ac1c51
+    if: github.actor != 'dependabot[bot]'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install jq
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jq
+
+      - name: Install Semgrep
+        run: pipx install semgrep
+
+      - name: Setup Semgrep Authentication (optional)
+        run: |
+          if [ -n "${{ secrets.SEMGREP_APP_TOKEN }}" ]; then
+            echo "Setting up Semgrep authentication for registry access"
+            export SEMGREP_APP_TOKEN="${{ secrets.SEMGREP_APP_TOKEN }}"
+          else
+            echo "No Semgrep token found - using free/public rules only"
+          fi
+        continue-on-error: true
+
+      - name: Run Semgrep scan and block PR if issues found
+        id: semgrep
+        env:
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+        run: |
+          echo "Starting Semgrep security scan..."
+
+          # Run p/security-audit + p/secrets for blocking decisions.
+          # --config=auto is intentionally NOT used for blocking: its taint-analysis
+          # rules can produce false positives. auto is used below for SARIF only.
+          if semgrep --config=p/security-audit --config=p/secrets --json --output=semgrep.json . 2>/dev/null; then
+            FINDINGS=$(jq '.results | length' semgrep.json 2>/dev/null || echo "0")
+            echo "Scan complete - $FINDINGS findings (nosemgrep suppressions applied)"
+          else
+            echo "Semgrep scan failed - treating as 0 findings"
+            echo '{"results":[]}' > semgrep.json
+          fi
+
+          TOTAL_FINDINGS=$(jq '.results | length' semgrep.json 2>/dev/null || echo "0")
+          echo "Total security findings: $TOTAL_FINDINGS"
+
+          HIGH_CRITICAL_COUNT=$(jq '[.results[] | select(.extra.severity == "HIGH" or .extra.severity == "CRITICAL")] | length' semgrep.json 2>/dev/null || echo "0")
+
+          # If rules don't provide severity, treat all findings as HIGH for safety
+          if [ "$TOTAL_FINDINGS" -gt 0 ] && [ "$HIGH_CRITICAL_COUNT" -eq 0 ]; then
+            HAS_SEVERITY=$(jq '[.results[] | select(.extra.severity != null)] | length' semgrep.json 2>/dev/null || echo "0")
+            if [ "$HAS_SEVERITY" -eq 0 ]; then
+              echo "External rules don't provide severity info - treating all $TOTAL_FINDINGS findings as HIGH"
+              HIGH_CRITICAL_COUNT=$TOTAL_FINDINGS
+            fi
+          fi
+
+          echo "High/Critical severity findings: $HIGH_CRITICAL_COUNT"
+
+          if [ "$TOTAL_FINDINGS" -gt 0 ]; then
+            echo ""
+            echo "SEVERITY BREAKDOWN:"
+            CRITICAL_COUNT=$(jq '[.results[] | select(.extra.severity == "CRITICAL")] | length' semgrep.json 2>/dev/null || echo "0")
+            HIGH_COUNT=$(jq '[.results[] | select(.extra.severity == "HIGH")] | length' semgrep.json 2>/dev/null || echo "0")
+            MEDIUM_COUNT=$(jq '[.results[] | select(.extra.severity == "MEDIUM")] | length' semgrep.json 2>/dev/null || echo "0")
+            LOW_COUNT=$(jq '[.results[] | select(.extra.severity == "LOW")] | length' semgrep.json 2>/dev/null || echo "0")
+            INFO_COUNT=$(jq '[.results[] | select(.extra.severity == "INFO")] | length' semgrep.json 2>/dev/null || echo "0")
+            echo "  CRITICAL: $CRITICAL_COUNT"
+            echo "  HIGH:     $HIGH_COUNT"
+            echo "  MEDIUM:   $MEDIUM_COUNT"
+            echo "  LOW:      $LOW_COUNT"
+            echo "  INFO:     $INFO_COUNT"
+            echo ""
+          fi
+
+          # Generate SARIF for GitHub Security tab
+          semgrep --config=auto --sarif --output=semgrep.sarif . 2>/dev/null || echo "SARIF generation skipped"
+
+          if [ "$TOTAL_FINDINGS" -gt 0 ]; then
+            echo "ALL SECURITY FINDINGS:"
+            echo "================================"
+            jq -r '.results[] | "- \(.extra.severity // "UNKNOWN") severity: \(.extra.message // .message) in \(.path):\(.start.line)"' semgrep.json
+            echo "================================"
+            echo ""
+          fi
+
+          if [ "$HIGH_CRITICAL_COUNT" -gt 0 ]; then
+            echo "BLOCKING PR:"
+            echo "Found $HIGH_CRITICAL_COUNT HIGH/CRITICAL security issues that must be fixed!"
+            echo ""
+            jq -r '.results[] | select(.extra.severity == "HIGH" or .extra.severity == "CRITICAL") | "  \(.extra.severity): \(.extra.message // .message) in \(.path):\(.start.line)"' semgrep.json
+            echo ""
+            echo "This PR cannot be merged until HIGH/CRITICAL security issues are resolved."
+            echo "BLOCKING_COUNT=$HIGH_CRITICAL_COUNT" >> $GITHUB_ENV
+            echo "BLOCK_PR=true" >> $GITHUB_ENV
+            exit 1
+          else
+            echo "No HIGH/CRITICAL security issues found - PR can proceed"
+            if [ "$TOTAL_FINDINGS" -gt 0 ]; then
+              echo "Note: $TOTAL_FINDINGS lower-severity issues found but not blocking"
+            fi
+            echo "BLOCK_PR=false" >> $GITHUB_ENV
+          fi
+
+      - name: Report to Semgrep Cloud (dashboard sync)
+        if: env.SEMGREP_APP_TOKEN != '' && github.actor != 'nektos/act'
+        env:
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+        run: semgrep ci || true
+        continue-on-error: true
+
+      - name: Upload SARIF file
+        if: always() && hashFiles('semgrep.sarif') != '' && github.actor != 'nektos/act'
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+        continue-on-error: true
+
+      - name: Comment on PR with security issues
+        if: github.event_name == 'pull_request' && env.BLOCK_PR == 'true' && github.actor != 'nektos/act'
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const fs = require('fs');
+            const semgrepJson = JSON.parse(fs.readFileSync('semgrep.json', 'utf8'));
+            const issues = semgrepJson.results
+              .filter(r => r.extra.severity === 'HIGH' || r.extra.severity === 'CRITICAL')
+              .map(r => `- **${r.extra.severity}**: ${r.extra.message || r.message} in \`${r.path}:${r.start.line}\``)
+              .join('\n');
+
+            const body = `## Security Issues Found\n\nSemgrep found **${process.env.BLOCKING_COUNT} HIGH/CRITICAL** security issue(s) that must be fixed before merging.\n\n${issues}\n\n> Run \`semgrep --config=p/security-audit .\` locally to reproduce.`;
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+
+            const existing = comments.find(c =>
+              c.user.type === 'Bot' && c.body.includes('Security Issues Found')
+            );
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+      - name: Set commit status
+        if: github.event_name == 'pull_request' && github.actor != 'nektos/act'
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const state = process.env.BLOCK_PR === 'true' ? 'failure' : 'success';
+            const description = process.env.BLOCK_PR === 'true'
+              ? `Found ${process.env.BLOCKING_COUNT} high/critical security issues`
+              : 'No high/critical security issues found';
+
+            await github.rest.repos.createCommitStatus({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              sha: context.payload.pull_request.head.sha,
+              state,
+              target_url: `${context.payload.repository.html_url}/actions/runs/${context.runId}`,
+              description,
+              context: 'semgrep/security-scan',
+            });

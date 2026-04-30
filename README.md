@@ -175,6 +175,34 @@ Each subproject has its own `.env` file that is:
 If you blow away `.env` and need fresh defaults, regenerate with
 `copier update` or copy the baseline out of git history.
 
+## CI (GitHub Actions)
+
+The workflow at `.github/workflows/ci.yml` runs on every push and PR to `main`.
+
+**Jobs:** Backend (ruff + pyright + pytest) and Frontend (eslint + prettier + tsc + vitest).
+
+**Required GitHub secret:** `GCP_SA_KEY` — a GCP service account key JSON with `roles/artifactregistry.reader` so CI can pull `vy-common` from the private PyPI index.
+
+To create it:
+```bash
+# Create a SA (one-time)
+gcloud iam service-accounts create github-ci \
+  --display-name="GitHub CI" --project=infra-487621
+
+# Grant Artifact Registry read access
+gcloud projects add-iam-policy-binding infra-487621 \
+  --member="serviceAccount:github-ci@infra-487621.iam.gserviceaccount.com" \
+  --role="roles/artifactregistry.reader"
+
+# Export the key
+gcloud iam service-accounts keys create /tmp/github-ci-key.json \
+  --iam-account=github-ci@infra-487621.iam.gserviceaccount.com
+```
+
+Then paste the contents of `/tmp/github-ci-key.json` into **GitHub → Settings → Secrets → Actions → New secret** as `GCP_SA_KEY`.
+
+---
+
 ## Deploy
 
 Deploys are **push-button from the GCP console**. There is no `make deploy`
